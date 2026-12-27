@@ -382,7 +382,9 @@ async function refresh() {
   const btn = $('btnRefresh');
   btn.disabled = true;
   btn.classList.add('spinning');
-  const before = new Set([...data.papers.list, ...data['working-papers'].list].map(p => p.id));
+  // Only the last 90 days are compared, because the rest of the year may arrive in the meantime.
+  const recent = () => Object.values(data).flatMap(d => d.list).filter(p => p.date >= C.daysBefore(90)).map(p => p.id);
+  const before = new Set(recent());
   try {
     const res = await fetch('/api/refresh', { method: 'POST' });
     if (res.status === 429) {
@@ -398,8 +400,9 @@ async function refresh() {
       if (Object.values(data).every(d => d.failed || !d.info.refreshing)) break;
     }
     render({ keepScroll: true });
-    const added = [...data.papers.list, ...data['working-papers'].list].filter(p => !before.has(p.id)).length;
-    toast(Object.values(data).some(d => d.failed) ? 'The server did not answer. Please try again in a minute.' : added ? `${added} new paper${added === 1 ? '' : 's'}` : 'No new papers');
+    const added = recent().filter(id => !before.has(id)).length;
+    toast(Object.values(data).some(d => d.failed) ? 'The server did not answer. Please try again in a minute.'
+      : !before.size ? 'The list is up to date' : added ? `${added} new paper${added === 1 ? '' : 's'}` : 'No new papers');
   } catch {
     toast('The server did not answer. Please try again in a minute.');
   } finally {

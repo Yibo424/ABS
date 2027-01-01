@@ -184,10 +184,15 @@ function drawStats(list) {
   if (tab === 'saved') bits.push('<button class="link-btn" type="button" data-do="backup">Back up</button>', '<button class="link-btn" type="button" data-do="restore">Restore</button>');
   const waiting = prefs.date === '1y' && !['saved', 'thisweek'].includes(tab) && !yearLoaded(tab);
   if (waiting) bits.push('<span><span class="spinner spinner-small"></span> Loading the whole year…</span>');
-  else if (terms.length && prefs.date !== '1y' && !['saved', 'thisweek'].includes(tab)) bits.push('<button class="link-btn" type="button" data-do="year">Search the whole year</button>');
+  else if (terms.length && list.length && prefs.date !== '1y' && !['saved', 'thisweek'].includes(tab)) bits.push('<button class="link-btn" type="button" data-do="year">Search the whole year</button>');
+  if (terms.length && list.length) {
+    const also = Object.keys(LIST).filter(t => t !== tab).map(t => [t, filtered(t).filter(p => prefs.tags.every(x => hasTag(p, x))).length]).filter(x => x[1]);
+    if (also.length) bits.push(`<span>Also ${also.map(([t, n]) => `<button class="link-btn" type="button" data-go="${t}">${n} in ${LIST[t]}</button>`).join(', ')}</span>`);
+  }
   $('stats').innerHTML = bits.join('');
 }
 
+const LIST = { published: 'Published', nber: 'NBER', arxiv: 'arXiv' };
 const sourceOf = tab => tab === 'published' ? ['papers'] : tab === 'thisweek' ? ['papers', 'working-papers'] : tab === 'saved' ? [] : ['working-papers'];
 const yearLoaded = tab => sourceOf(tab).every(s => data[s].info?.hasYear && data[s].days >= 365);
 
@@ -245,11 +250,33 @@ function render({ keepScroll = false } = {}) {
   const list = currentList();
   drawStats(list);
   shown = tab === 'thisweek' ? bySource(list) : list;
+  if (!list.length && terms.length) shown = searchEverywhere();
   drawn = 0;
-  $('list').innerHTML = shown.length ? (tab === 'thisweek' ? '' : '<div class="papers-list"></div>') : emptyMessage();
+  $('list').innerHTML = !shown.length ? emptyMessage() : shown[0].heading ? '' : '<div class="papers-list"></div>';
   drawMore(keepScroll ? Math.max(40, Math.ceil(y / 90)) : 40);
   if (keepScroll) scrollTo(0, y);
   if (tab === 'saved') oldLinks();
+}
+
+// When a search finds nothing in the open list, look in all lists and the whole year before giving up.
+function searchEverywhere() {
+  const all = [...new Map([...Object.values(saved), ...Object.values(data).flatMap(d => d.list)].map(p => [p.id, p])).values()];
+  const exact = all.filter(p => C.matches(p, terms));
+  lookFurther();
+  if (exact.length) return [{ heading: 'Not in this list, but on the site', detail: `${exact.length} from all lists and dates` }, ...exact.sort(ORDER[prefs.sort] || ORDER.date)];
+  const close = everythingLoaded() ? C.closeTitles(all, terms) : [];
+  return close.length ? [{ heading: 'No exact match', detail: 'similar titles from all lists and dates' }, ...close] : [];
+}
+const everythingLoaded = () => Object.values(data).every(d => d.failed || (d.info?.hasYear && d.days >= 365));
+
+let looking = false;
+async function lookFurther() {
+  if (looking || Object.values(data).every(d => d.failed || d.days >= 365)) return;      // already asked for; follow() waits for it
+  looking = true;
+  await Promise.all(Object.keys(data).map(w => load(w, 365)));
+  looking = false;
+  render({ keepScroll: true });
+  follow();
 }
 
 function bySource(list) {
@@ -265,6 +292,8 @@ function emptyMessage() {
   const needed = sourceOf(prefs.tab);
   if (needed.some(s => data[s].failed && !data[s].list.length)) return '<div class="empty-state"><p>The papers could not be loaded.</p><p><button class="link-btn" type="button" data-do="reload">Try again</button></p></div>';
   if (needed.some(s => !data[s].info || (!data[s].info.ready && !data[s].list.length))) return '<div class="spinner-wrap"><div class="spinner"></div><span>Collecting papers from the journals. After a restart this takes a few seconds.</span></div>';
+  if (terms.length && !everythingLoaded()) return '<div class="spinner-wrap"><div class="spinner"></div><span>Nothing in this list matches. Looking in the other lists and the whole year…</span></div>';
+  if (terms.length) return `<div class="empty-state"><p>No paper from the last year matches, in any list.</p><p>The site covers ${journals.length || 23} journals, NBER and arXiv. Papers from other journals or from earlier years are not here.</p><p><button class="link-btn" type="button" data-do="clear">Clear filters</button></p></div>`;
   if (prefs.tab === 'saved' && !Object.keys(saved).length) return '<div class="empty-state"><p>Nothing saved yet. Press 🔖 on a paper to keep it here, even after it has left the lists.</p></div>';
   return '<div class="empty-state"><p>No papers match.</p><p><button class="link-btn" type="button" data-do="clear">Clear filters</button></p></div>';
 }
@@ -351,6 +380,7 @@ async function follow() {
     else drawStats(currentList());
   }
   polling = false;
+  if (terms.length) render({ keepScroll: true });
   loadAbout();
 }
 
@@ -372,7 +402,7 @@ function drawAbout() {
     <h3>Dates</h3><p>The date on a paper is the day it first went online. Journals print issue dates up to a few months ahead, so the issue is shown separately. Some journals finish a paper more than a year after it went online (mostly ReStat, JMCB, JLE and RFS). It then appears a second time, on the day its issue or final version comes out.</p>
     <h3>Tags</h3><p>Rules read the title, the abstract and the authors’ JEL codes. Point at a tag to see what it is based on. In a check against about 2,000 papers from 2025, about 9 in 10 household finance tags were right and about 1 in 6 household finance papers was missed. Elsevier and Chicago journals (JFE, JME, JDE, JCF, JFI, JPE, JLE) do not share abstracts, so for them only the title counts. Choosing two topics shows the papers that are about both.</p>
     <h3>New</h3><p>A paper is new until your next visit. A visit ends when the page has been closed for six hours.</p>
-    <h3>Search</h3><p>Quotes keep a phrase together: <code>"bargaining power"</code>. You can also type <code>author:ke</code>, <code>jel:D14</code>, <code>journal:jfe</code>, or <code>-tax</code> to leave a word out.</p>
+    <h3>Search</h3><p>Quotes keep a phrase together: <code>"bargaining power"</code>. You can also type <code>author:ke</code>, <code>jel:D14</code>, <code>journal:jfe</code>, or <code>-tax</code> to leave a word out. When the open list has no match, the page looks in all lists over the last year.</p>
     <h3>Saved papers, notes and read marks</h3><p>They stay in this browser. To move them to another computer, use Back up on the Saved tab there and Restore here.</p>
     <h3>Sources</h3><p>Crossref for the journals, NBER’s public data files, and arXiv (econometrics, general economics and theory). arXiv papers older than 30 days are kept only when they are on one of your topics.</p>
     <div class="table-wrap"><table><thead><tr><th>Source</th><th>ABS</th><th>When papers appear</th><th class="num">Newest paper</th><th class="num">Papers, last year</th></tr></thead><tbody>${[...journals, ...paperSources].map(row).join('')}</tbody></table></div>`;
@@ -541,6 +571,8 @@ function clearFilters() {
 }
 
 document.querySelector('.main').addEventListener('click', e => {
+  const go = e.target.closest('[data-go]');
+  if (go) { change(() => { prefs.tab = go.dataset.go; }); if (prefs.date === '1y') wantYear(); return; }
   const b = e.target.closest('[data-do]');
   if (!b) return;
   ({

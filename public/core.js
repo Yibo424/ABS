@@ -70,8 +70,9 @@
   function parseQuery(q) {
     const terms = [];
     for (const m of String(q || '').matchAll(/(-)?(?:(author|au|jel|journal):)?(?:["“”]([^"“”]+)["“”]?|(\S+))/gi)) {
-      const text = fold(m[3] ?? m[4]).trim();
-      if (!/[\p{L}\p{N}]/u.test(text)) continue;        // a quote or a minus sign that is still being typed
+      // Punctuation around a word is dropped, so that a pasted title finds its paper.
+      const text = fold(m[3] ?? m[4]).replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      if (!text) continue;                                // a quote or a minus sign that is still being typed
       const field = (m[2] || '').toLowerCase().replace(/^au$/, 'author');
       terms.push({ not: !!m[1], field, text, rx: field ? null : new RegExp(wordRx(text), 'u'), words: field === 'author' ? nameWords(text) : null });
     }
@@ -90,6 +91,14 @@
         : t.rx.test(h);
       return hit !== t.not;
     });
+  }
+
+  // A title may be worded a little differently here, as working papers often are: the titles that share most of its words.
+  function closeTitles(papers, terms, most = 5) {
+    const words = [...new Set(terms.filter(t => !t.not && !t.field).flatMap(t => t.text.split(' ')).filter(w => w.length > 3))].map(w => new RegExp(wordRx(w), 'u'));
+    if (words.length < 3) return [];
+    return papers.map(p => { const title = fold(p.title); return [words.filter(rx => rx.test(title)).length / words.length, p]; })
+      .filter(x => x[0] >= 0.6).sort((a, b) => b[0] - a[0] || b[1].date.localeCompare(a[1].date)).slice(0, most).map(x => x[1]);
   }
 
   // ── Dates ──────────────────────────────────────────────────────────────────
@@ -213,6 +222,6 @@
     return '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
   }
 
-  return { fold, esc, mark, markRx, plainTitle, nameWords, isPerson, parseWatch, watchedIn, personText, authorsText, parseQuery, matches, isoDay, daysBefore, longDate, shortDate, issueLine,
+  return { fold, esc, mark, markRx, plainTitle, nameWords, isPerson, parseWatch, watchedIn, personText, authorsText, parseQuery, matches, closeTitles, isoDay, daysBefore, longDate, shortDate, issueLine,
     startVisit, noteSeen, isNew, idFromUrl, noticeIndex, bibKey, bibEntry, toBibtex, toCsv, yearOf };
 });

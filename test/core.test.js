@@ -19,6 +19,16 @@ test('search understands phrases, fields and exclusions', () => {
   assert.ok(hit('', {}) && hit('"', {}));
 });
 
+test('a pasted title finds its paper, even when it is worded a little differently', () => {
+  const jpe = paper({ title: 'Expectation and Wealth Heterogeneity in the Macroeconomy' }), other = paper({ title: 'Wealth Taxes and the Macroeconomy' });
+  assert.ok(C.matches(jpe, C.parseQuery('“Expectation and wealth heterogeneity in the macroeconomy”.')));
+  assert.ok(C.matches(jpe, C.parseQuery('Expectation, and wealth heterogeneity (in the macroeconomy)')));
+  const draft = C.parseQuery('Information and Wealth Heterogeneity in the Macroeconomy');
+  assert.ok(!C.matches(jpe, draft));
+  assert.deepEqual(C.closeTitles([other, jpe], draft), [jpe]);
+  assert.deepEqual(C.closeTitles([other, jpe], C.parseQuery('wealth taxes')), [], 'two words are too few to guess from');
+});
+
 test('highlighting escapes the text and keeps accents', () => {
   assert.equal(C.mark('Søren <b> & households', C.markRx(['soren', 'household'])), '<mark>Søren</mark> &lt;b&gt; &amp; <mark>household</mark>s');
   assert.equal(C.mark('a.b axb', C.markRx(['a.b'])), '<mark>a.b</mark> axb');
